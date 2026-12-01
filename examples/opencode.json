@@ -1,0 +1,18 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "/absolute/path/to/OpenCode_ThoughtReader",
+      "options": {
+        "debug": false,
+        "model": "/absolute/path/to/en_US-lessac-medium.onnx",
+        "player": "auto",
+        "baseLengthScale": 0.92,
+        "fastLengthScale": 0.62,
+        "bufferLow": 1,
+        "bufferHigh": 8,
+        "maxQueue": 64
+      }
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "name": "opencode-thought-reader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenCode plugin that speaks the model's reasoning stream aloud through a local Piper TTS process.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "test:watch": "tsx --test --watch test/*.test.ts",
+    "demo": "tsx scripts/demo.ts"
+  },
+  "keywords": [
+    "opencode",
+    "plugin",
+    "tts",
+    "piper",
+    "reasoning",
+    "accessibility"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Rummelsdorf/opencode-thought-reader.git"
+  },
+  "homepage": "https://github.com/Rummelsdorf/opencode-thought-reader#readme",
+  "bugs": {
+    "url": "https://github.com/Rummelsdorf/opencode-thought-reader/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.2.5"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.2.5",
+    "@types/node": "^24.10.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
