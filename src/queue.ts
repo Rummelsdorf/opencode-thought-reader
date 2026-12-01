@@ -1,11 +1,12 @@
 /**
  * Sentence buffer with adaptive speaking speed.
  *
- * Sentences are synthesised and played one at a time in arrival order. When
- * the buffer grows, the Piper `length_scale` is lowered, which makes the voice
- * speak faster so playback can catch up with the reasoning stream. The next
- * sentence is synthesised while the current one is playing to hide Piper's
- * start-up cost.
+ * Sentences are synthesised and played one at a time in arrival order. By
+ * default the Piper `length_scale` adapts: when the buffer grows, the voice
+ * speaks faster so playback can catch up with the reasoning stream. Sentences
+ * enqueued with an explicit `lengthScale` keep that fixed speed, which is used
+ * for final answers. The next sentence is synthesised while the current one is
+ * playing to hide Piper's start-up cost.
  */
 
 export interface SpeechEngine {
@@ -37,8 +38,18 @@ interface Job {
   lengthScale: number
 }
 
+interface QueueItem {
+  text: string
+  lengthScale?: number
+}
+
+export interface EnqueueOptions {
+  /** Fixed Piper length scale. Omit to use the adaptive speed. */
+  lengthScale?: number
+}
+
 export class SpeechQueue {
-  private readonly items: string[] = []
+  private readonly items: QueueItem[] = []
   private readonly idleResolvers: Array<() => void> = []
   private running = false
   private disposed = false
@@ -58,16 +69,16 @@ export class SpeechQueue {
   }
 
   /** Add a sentence to the buffer. Empty strings are ignored. */
-  enqueue(text: string): void {
+  enqueue(text: string, options: EnqueueOptions = {}): void {
     if (this.disposed) return
     const sentence = text.replace(/\s+/g, " ").trim()
     if (!sentence) return
 
-    this.items.push(sentence)
+    this.items.push({ text: sentence, lengthScale: options.lengthScale })
     if (this.options.maxQueue > 0) {
       while (this.items.length > this.options.maxQueue) {
         const dropped = this.items.shift()
-        if (dropped !== undefined) this.options.onDrop?.(dropped)
+        if (dropped !== undefined) this.options.onDrop?.(dropped.text)
       }
     }
 
@@ -109,9 +120,12 @@ export class SpeechQueue {
   }
 
   private takeJob(): Job | undefined {
-    const text = this.items.shift()
-    if (text === undefined) return undefined
-    return { text, lengthScale: this.lengthScaleFor(this.items.length) }
+    const item = this.items.shift()
+    if (item === undefined) return undefined
+    return {
+      text: item.text,
+      lengthScale: item.lengthScale ?? this.lengthScaleFor(this.items.length),
+    }
   }
 
   private async pump(): Promise<void> {

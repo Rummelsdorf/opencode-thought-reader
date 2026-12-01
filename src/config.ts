@@ -20,6 +20,13 @@ export interface ThoughtReaderConfig {
   volume: number
   /** Seconds of silence Piper inserts after each sentence. */
   sentenceSilence: number
+  /** Read assistant answers (`session.text.*`) in addition to reasoning. */
+  readAnswers: boolean
+  /**
+   * Piper `--length-scale` for answers. 1.0 is the voice's natural speed.
+   * Answers are always spoken at this fixed speed.
+   */
+  answerLengthScale: number
   /**
    * Piper `--length-scale` with an empty queue. Lower values speak faster.
    * 1.0 is the voice's natural speed.
@@ -85,6 +92,8 @@ export function defaults(): ThoughtReaderConfig {
     player: "auto",
     volume: 1,
     sentenceSilence: 0.08,
+    readAnswers: true,
+    answerLengthScale: 1,
     baseLengthScale: 0.92,
     fastLengthScale: 0.62,
     bufferLow: 1,
@@ -116,6 +125,14 @@ export function loadConfig(options: Record<string, unknown> = {}): ConfigResult 
     "sentenceSilence",
     warnings,
     { min: 0, max: 5 },
+  )
+  config.readAnswers = readBool(config.readAnswers, options.readAnswers, "readAnswers")
+  config.answerLengthScale = readNumber(
+    config.answerLengthScale,
+    options.answerLengthScale,
+    "answerLengthScale",
+    warnings,
+    { min: 0.3, max: 2 },
   )
   config.baseLengthScale = readNumber(
     config.baseLengthScale,

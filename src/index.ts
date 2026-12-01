@@ -8,20 +8,24 @@ import { ThoughtStream } from "./sentence"
 
 const PLUGIN_ID = "thought-reader"
 
+type StreamKind = "thought" | "answer"
+
 interface StreamEntry {
   stream: ThoughtStream
+  kind: StreamKind
   lastUsed: number
 }
 
 /**
  * Thought Reader
  *
- * Listens to `session.reasoning.delta` events, turns the stream into whole
- * sentences, removes Markdown and code, synthesises each sentence with a local
- * Piper process and plays the WAV file through the Linux sound system.
+ * Listens to the model's reasoning (`session.reasoning.*`) and answer
+ * (`session.text.*`) streams, turns them into whole sentences, removes
+ * Markdown and code, synthesises each sentence with a local Piper process and
+ * plays the WAV file through the Linux sound system.
  *
- * The sentence buffer adapts the Piper `length_scale`: the more sentences are
- * waiting, the faster the voice speaks so playback catches up.
+ * Thoughts start slightly faster than normal and accelerate when the sentence
+ * buffer grows. Answers always play at the normal voice speed.
  */
 export default Plugin.define({
   id: PLUGIN_ID,
@@ -39,7 +43,7 @@ export default Plugin.define({
       return
     }
     if (!config.model) {
-      log.error("no Piper model configured; thought reading is disabled")
+      log.error("no Piper model configured; thought and answer reading is disabled")
       return
     }
 
@@ -84,22 +88,28 @@ export default Plugin.define({
     const streams = new Map<string, StreamEntry>()
     const controller = new AbortController()
 
-    const enqueue = (sentences: string[]): void => {
+    const enqueue = (kind: StreamKind, sentences: string[]): void => {
       for (const sentence of sentences) {
-        log.debug(`enqueue: "${truncate(sentence)}"`)
-        queue.enqueue(sentence)
+        log.debug(`enqueue ${kind}: "${truncate(sentence)}"`)
+        if (kind === "answer") {
+          queue.enqueue(sentence, { lengthScale: config.answerLengthScale })
+        } else {
+          queue.enqueue(sentence)
+        }
       }
     }
 
     const flushAll = (): void => {
       for (const [key, entry] of streams) {
-        enqueue(entry.stream.flush())
+        enqueue(entry.kind, entry.stream.flush())
         streams.delete(key)
       }
     }
 
     log.info(
-      `started (model=${config.model}, player=${player}, base=${config.baseLengthScale}, fast=${config.fastLengthScale})`,
+      `started (model=${config.model}, player=${player}, base=${config.baseLengthScale}, fast=${config.fastLengthScale}, answer=${
+        config.readAnswers ? config.answerLengthScale : "off"
+      })`,
     )
 
     void (async () => {
@@ -109,6 +119,9 @@ export default Plugin.define({
             "session.reasoning.started",
             "session.reasoning.delta",
             "session.reasoning.ended",
+            "session.text.started",
+            "session.text.delta",
+            "session.text.ended",
             "session.idle",
           ] as const,
           signal: controller.signal,
@@ -119,37 +132,48 @@ export default Plugin.define({
               continue
             }
 
-            const key = streamKey(event.data)
+            const isAnswer = event.type.startsWith("session.text.")
+            if (isAnswer && !config.readAnswers) continue
+
+            const kind: StreamKind = isAnswer ? "answer" : "thought"
+            const key = streamKey(kind, event.data)
             const now = Date.now()
 
-            if (event.type === "session.reasoning.started") {
+            if (
+              event.type === "session.reasoning.started" ||
+              event.type === "session.text.started"
+            ) {
               const existing = streams.get(key)
-              if (existing) enqueue(existing.stream.flush())
-              streams.set(key, { stream: new ThoughtStream(sentenceOptions), lastUsed: now })
+              if (existing) enqueue(existing.kind, existing.stream.flush())
+              streams.set(key, {
+                stream: new ThoughtStream(sentenceOptions),
+                kind,
+                lastUsed: now,
+              })
               continue
             }
 
-            if (event.type === "session.reasoning.delta") {
+            if (event.type === "session.reasoning.delta" || event.type === "session.text.delta") {
               let entry = streams.get(key)
               if (!entry) {
-                entry = { stream: new ThoughtStream(sentenceOptions), lastUsed: now }
+                entry = { stream: new ThoughtStream(sentenceOptions), kind, lastUsed: now }
                 streams.set(key, entry)
               }
               entry.lastUsed = now
-              enqueue(entry.stream.push(event.data.delta))
+              enqueue(kind, entry.stream.push(event.data.delta))
               continue
             }
 
-            // session.reasoning.ended
+            // session.reasoning.ended / session.text.ended
             const entry = streams.get(key)
             if (entry) {
-              enqueue(entry.stream.flush())
+              enqueue(entry.kind, entry.stream.flush())
               streams.delete(key)
             } else if (event.data.text) {
               // Joined after the part started: speak the complete text once.
               const late = new ThoughtStream(sentenceOptions)
-              enqueue(late.push(event.data.text))
-              enqueue(late.flush())
+              enqueue(kind, late.push(event.data.text))
+              enqueue(kind, late.flush())
             }
           } catch (error) {
             log.error("failed to handle event", error)
@@ -171,8 +195,11 @@ export default Plugin.define({
   },
 })
 
-function streamKey(data: { sessionID: string; assistantMessageID: string; ordinal: number }): string {
-  return `${data.sessionID}\u0000${data.assistantMessageID}\u0000${data.ordinal}`
+function streamKey(
+  kind: StreamKind,
+  data: { sessionID: string; assistantMessageID: string; ordinal: number },
+): string {
+  return `${kind}\u0000${data.sessionID}\u0000${data.assistantMessageID}\u0000${data.ordinal}`
 }
 
 function truncate(text: string, max = 80): string {

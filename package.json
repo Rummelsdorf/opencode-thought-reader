@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "OpenCode plugin that speaks the model's reasoning stream aloud through a local Piper TTS process.",
+  "description": "OpenCode plugin that reads the model's reasoning and answers aloud through a local Piper TTS process.",
   "exports": {
     ".": "./src/index.ts"
   },

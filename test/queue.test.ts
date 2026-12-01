@@ -101,6 +101,32 @@ describe("SpeechQueue", () => {
     assert.equal(engine.played.length, 6)
   })
 
+  it("keeps an explicit length scale fixed regardless of buffer depth", async () => {
+    const gate = deferred()
+    const engine = new RecordingEngine(gate.promise)
+    const queue = new SpeechQueue(baseOptions, engine)
+
+    queue.enqueue("Thought A.")
+    for (const text of ["Thought B.", "Thought C."]) queue.enqueue(text)
+    queue.enqueue("Answer A.", { lengthScale: 1 })
+    queue.enqueue("Answer B.", { lengthScale: 1 })
+    queue.enqueue("Thought D.")
+    gate.resolve()
+    await queue.idle()
+
+    const speeds = new Map(engine.synthesized.map((entry) => [entry.text, entry.lengthScale]))
+    assert.equal(speeds.get("Thought A."), 0.9)
+    assert.equal(speeds.get("Thought B."), 0.5, "buffered thoughts still accelerate")
+    assert.equal(speeds.get("Answer A."), 1, "answers keep the normal speed")
+    assert.equal(speeds.get("Answer B."), 1)
+    assert.equal(speeds.get("Thought D."), 0.9)
+    assert.deepEqual(
+      engine.played,
+      ["wav:Thought A.", "wav:Thought B.", "wav:Thought C.", "wav:Answer A.", "wav:Answer B.", "wav:Thought D."],
+      "arrival order is preserved across speed profiles",
+    )
+  })
+
   it("drops the oldest sentences when the buffer overflows", async () => {
     const gate = deferred()
     const engine = new RecordingEngine(gate.promise)

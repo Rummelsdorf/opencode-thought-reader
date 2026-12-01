@@ -1,14 +1,16 @@
 # OpenCode Thought Reader
 
-An [OpenCode](https://opencode.ai) V2 plugin that reads the model's reasoning stream aloud using a local [Piper](https://github.com/rhasspy/piper) voice.
+An [OpenCode](https://opencode.ai) V2 plugin that reads the model's reasoning and final answers aloud using a local [Piper](https://github.com/rhasspy/piper) voice.
 
-The plugin listens to `session.reasoning.delta`, waits for whole sentences, removes Markdown and code, synthesises each sentence with Piper and plays the WAV file through the Linux sound system. Everything runs locally — no text leaves the machine.
+The plugin listens to `session.reasoning.*` and `session.text.*`, waits for whole sentences, removes Markdown and code, synthesises each sentence with Piper and plays the WAV file through the Linux sound system. Everything runs locally — no text leaves the machine.
 
 ## Features
 
+- **Reasoning and answers** — speaks both the thought stream and the model's final response.
 - **Sentence-accurate speech** — streams are cut at real sentence boundaries, never mid-sentence.
 - **Clean input** — fenced code blocks are dropped; headings, lists, links, tables, HTML, URLs and emphasis markers are stripped.
-- **Adaptive speed** — the more sentences are buffered, the faster Piper speaks, so playback catches up with a fast reasoning model.
+- **Normal answer speed** — answers always play at the voice's natural speed (`length_scale` 1.0).
+- **Adaptive thought speed** — thoughts start slightly faster (0.92) and accelerate as the buffer grows, so playback catches up with a fast reasoning model.
 - **Pipelined playback** — the next sentence is synthesised while the current one is playing.
 - **English by default** — automatically prefers `en_US-lessac-medium`, then `en_US-amy-medium`, then other English voices.
 - **Automatic audio detection** — uses `pw-play`, `paplay`, `aplay` or `ffplay`, whichever is installed.
@@ -78,6 +80,8 @@ With explicit options:
       "options": {
         "model": "/absolute/path/to/en_US-lessac-medium.onnx",
         "player": "pw-play",
+        "readAnswers": true,
+        "answerLengthScale": 1,
         "baseLengthScale": 0.92,
         "fastLengthScale": 0.62
       }
@@ -104,7 +108,9 @@ a warning instead of crashing the plugin.
 | `player` | string | `auto` | `OPENCODE_THOUGHT_READER_PLAYER` | `auto`, `pw-play`, `paplay`, `aplay` or `ffplay`. |
 | `volume` | number | `1` | `OPENCODE_THOUGHT_READER_VOLUME` | Piper `--volume`, 0–4. |
 | `sentenceSilence` | number | `0.08` | `OPENCODE_THOUGHT_READER_SENTENCE_SILENCE` | Seconds of silence Piper inserts after each sentence, 0–5. |
-| `baseLengthScale` | number | `0.92` | `OPENCODE_THOUGHT_READER_BASE_LENGTH_SCALE` | Piper `--length-scale` at an empty buffer. Lower is faster; `1.0` is natural speed. |
+| `readAnswers` | boolean | `true` | `OPENCODE_THOUGHT_READER_READ_ANSWERS` | Read the model's final answers (`session.text.*`) in addition to reasoning. |
+| `answerLengthScale` | number | `1` | `OPENCODE_THOUGHT_READER_ANSWER_LENGTH_SCALE` | Fixed Piper `--length-scale` for answers, 0.3–2. `1.0` is natural speed. |
+| `baseLengthScale` | number | `0.92` | `OPENCODE_THOUGHT_READER_BASE_LENGTH_SCALE` | Piper `--length-scale` for thoughts at an empty buffer. Lower is faster; `1.0` is natural speed. |
 | `fastLengthScale` | number | `0.62` | `OPENCODE_THOUGHT_READER_FAST_LENGTH_SCALE` | Speed reached when the buffer is full. Must not be slower than `baseLengthScale`. |
 | `bufferLow` | number | `1` | `OPENCODE_THOUGHT_READER_BUFFER_LOW` | Queue depth at which speed-up starts. |
 | `bufferHigh` | number | `8` | `OPENCODE_THOUGHT_READER_BUFFER_HIGH` | Queue depth at which `fastLengthScale` is reached. |
@@ -120,10 +126,11 @@ a warning instead of crashing the plugin.
 When `debug` is enabled and no `logFile` is set, the log is written to
 `~/.local/share/opencode-thought-reader/thought-reader.log`.
 
-### Adaptive speed
+### Speed profiles
 
-`lengthScaleFor(depth)` maps the number of waiting sentences linearly from
-`baseLengthScale` at `bufferLow` to `fastLengthScale` at `bufferHigh`:
+**Thoughts** use an adaptive curve. `lengthScaleFor(depth)` maps the number of
+waiting sentences linearly from `baseLengthScale` at `bufferLow` to
+`fastLengthScale` at `bufferHigh`:
 
 ```text
 depth <= 1                 → 0.920
@@ -132,33 +139,40 @@ depth  4                   → 0.791
 depth  8 and above         → 0.620
 ```
 
-This keeps normal speech natural while a burst of reasoning is being read, and
-speeds up only when the reader falls behind. The next sentence is synthesised
-while the current one plays, and the speed is chosen when a sentence is taken
-from the buffer, based on how many sentences are still waiting.
+This starts slightly faster than natural speech and accelerates only when the
+reader falls behind.
+
+**Answers** use a fixed `answerLengthScale` (default `1.0`), so the final
+response always plays at normal speed even while thoughts are buffered. Set
+`readAnswers: false` to disable answer playback entirely.
+
+Both kinds share one queue, so speech follows the order in which the model
+produced it. The next sentence is synthesised while the current one plays, and
+an adaptive speed is chosen when a thought is taken from the buffer based on how
+many sentences are still waiting.
 
 ## How it works
 
 ```text
-session.reasoning.delta
+session.reasoning.delta / session.text.delta
         │
         ▼
   ThoughtStream            streaming Markdown cleanup
   (sentence.ts)            + sentence segmentation
         │
         ▼
-  SpeechQueue              buffer + adaptive length scale
+  SpeechQueue              buffer + thought/answer speeds
   (queue.ts)               + pipelined synth/play
         │
         ├──▶ PiperSynthesizer  (piper.ts)  → temporary WAV
         └──▶ AudioPlayer       (audio.ts)  → pw-play/paplay/aplay/ffplay
 ```
 
-- `src/index.ts` subscribes to `session.reasoning.started`, `session.reasoning.delta`, `session.reasoning.ended` and `session.idle`, keeps one splitter per reasoning part, and flushes on end or idle.
+- `src/index.ts` subscribes to `session.reasoning.*` and `session.text.*`, keeps one splitter per part (keyed by stream kind, session, message and ordinal), and flushes on end or idle.
 - `src/sentence.ts` handles partial deltas safely: incomplete code spans, links and block markers are held back until they are complete, so a bullet like `-` is never spoken and no word is lost.
 - `src/piper.ts` runs Piper once per sentence with `--length-scale`, `--volume` and `--sentence-silence`, writing a temporary WAV.
 - `src/audio.ts` resolves a player once at startup and plays WAVs serially.
-- `src/queue.ts` owns ordering, adaptive speed, overflow dropping, timeouts and cleanup.
+- `src/queue.ts` owns ordering, adaptive thought speed, fixed answer speed, overflow dropping, timeouts and cleanup.
 
 ## Testing
 
@@ -167,12 +181,12 @@ cd ~/projects/OpenCode_ThoughtReader
 
 npm test              # splitter/Markdown/queue tests, plus plugin wiring with fake piper/player
 npm run typecheck     # tsc --noEmit
-npm run demo          # real Piper + real audio; speaks a sample reasoning stream
+npm run demo          # real Piper + real audio; speaks a sample reasoning and answer stream
 ```
 
-`npm run demo` is the quickest way to validate voice, player and adaptive speed
-without starting OpenCode. It prints the resolved model, player and the
-`length_scale` used for every sentence.
+`npm run demo` is the quickest way to validate voice, player and both speed
+profiles without starting OpenCode. It prints the resolved model, player and the
+`length_scale` used for every sentence, labelled `thought` or `answer`.
 
 ## Troubleshooting
 
@@ -180,16 +194,16 @@ without starting OpenCode. It prints the resolved model, player and the
 
 1. Enable `debug` and check the log. A working startup looks like:
    ```text
-   INFO started (model=/…/en_US-lessac-medium.onnx, player=/usr/bin/pw-play, base=0.92, fast=0.62)
+   INFO started (model=/…/en_US-lessac-medium.onnx, player=/usr/bin/pw-play, base=0.92, fast=0.62, answer=1)
    ```
    If you see `no Piper model configured`, set `model` or install a voice. If you
    see `no audio player found`, install `pipewire`/`pulseaudio-utils`/`alsa-utils`.
 2. Run `npm run demo`. If it stays silent too, the problem is Piper or the audio
    device, not OpenCode.
-3. Make sure the reasoning stream is actually active. The plugin only speaks
-   `session.reasoning.*` events, so a model or mode without reasoning output
-   produces no speech. With `debug` on, each spoken sentence is logged as
-   `enqueue: "…"`.
+3. Make sure the model is producing reasoning or answer text. The plugin speaks
+   `session.reasoning.*` and `session.text.*` events; set `readAnswers: false` if
+   you only want thoughts. With `debug` on, each spoken sentence is logged as
+   `enqueue thought: "…"` or `enqueue answer: "…"`.
 
 **Piper errors such as `Unable to find voice config`.**
 

@@ -8,7 +8,7 @@ import plugin from "../src/index"
 /**
  * Exercises the real plugin wiring with fake `piper` and `pw-play`
  * executables, so the event subscription, Markdown cleanup, queue and
- * adaptive speed are covered without audio hardware.
+ * thought/answer speed profiles are covered without audio hardware.
  */
 
 const SESSION = "ses_test"
@@ -19,9 +19,8 @@ interface FakeEvent {
   data: Record<string, unknown>
 }
 
-test("speaks cleaned reasoning sentences through the queue", async () => {
+test("speaks cleaned reasoning and answer sentences at their own speeds", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "thought-reader-test-"))
-  const binDir = path.join(dir, "bin")
   const piperLog = path.join(dir, "piper.log")
   const playerLog = path.join(dir, "player.log")
   const model = path.join(dir, "voice.onnx")
@@ -62,6 +61,7 @@ printf '%s\\n' "$1" >> "${playerLog}"
     process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ""}`
 
     const base = { sessionID: SESSION, assistantMessageID: MESSAGE, ordinal: 0 }
+    const answerText = "The answer is **seventeen**. It is prime."
     const events: FakeEvent[] = [
       { type: "session.reasoning.started", data: { ...base, native: {} } },
       {
@@ -74,10 +74,15 @@ printf '%s\\n' "$1" >> "${playerLog}"
             "Playback stays local. Final check!",
         },
       },
+      // The answer arrives while the reasoning stream is still open. The two
+      // streams must stay separate even though they share session and ordinal.
+      { type: "session.text.started", data: { ...base } },
+      { type: "session.text.delta", data: { ...base, delta: answerText } },
       {
         type: "session.reasoning.delta",
         data: { ...base, delta: "\n```ts\nconst ignored = 1\n```\nDone!\n" },
       },
+      { type: "session.text.ended", data: { ...base, text: answerText } },
       { type: "session.reasoning.ended", data: { ...base, text: "Done!" } },
     ]
 
@@ -89,6 +94,8 @@ printf '%s\\n' "$1" >> "${playerLog}"
         player: "auto",
         tempDir,
         logFile,
+        readAnswers: true,
+        answerLengthScale: 1,
         baseLengthScale: 0.9,
         fastLengthScale: 0.6,
         bufferLow: 1,
@@ -107,10 +114,10 @@ printf '%s\\n' "$1" >> "${playerLog}"
     if (typeof cleanup !== "function") throw new Error("plugin did not return a cleanup function")
 
     try {
-      await waitFor(async () => (await lines(playerLog)) >= 7)
+      await waitFor(async () => (await lines(playerLog)) >= 9)
 
       const played = await lines(playerLog)
-      assert.equal(played, 7, "every sentence is played exactly once")
+      assert.equal(played, 9, "every thought and answer sentence is played exactly once")
 
       const syntheses = (await readFile(piperLog, "utf8"))
         .split("\n")
@@ -129,6 +136,8 @@ printf '%s\\n' "$1" >> "${playerLog}"
           "The voice speaks English.",
           "Playback stays local.",
           "Final check!",
+          "The answer is seventeen.",
+          "It is prime.",
           "Done!",
         ],
       )
@@ -137,10 +146,20 @@ printf '%s\\n' "$1" >> "${playerLog}"
         "code blocks are not spoken",
       )
 
-      assert.equal(syntheses[0]?.scale, "0.900", "the first sentence uses the base speed")
+      assert.equal(syntheses[0]?.scale, "0.900", "thoughts start slightly faster")
       assert.ok(
         syntheses.some((entry) => Number(entry.scale) < 0.9),
-        "queued sentences speed up",
+        "queued thoughts speed up",
+      )
+      assert.equal(
+        syntheses.find((entry) => entry.text === "The answer is seventeen.")?.scale,
+        "1.000",
+        "answers play at normal speed",
+      )
+      assert.equal(
+        syntheses.find((entry) => entry.text === "It is prime.")?.scale,
+        "1.000",
+        "answers keep normal speed even while thoughts are buffered",
       )
     } finally {
       await cleanup()
