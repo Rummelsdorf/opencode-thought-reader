@@ -91,7 +91,7 @@ export function defaults(): ThoughtReaderConfig {
     modelConfig: undefined,
     player: "auto",
     volume: 1,
-    sentenceSilence: 0.08,
+    sentenceSilence: 0.02,
     readAnswers: true,
     answerLengthScale: 1,
     baseLengthScale: 0.92,
