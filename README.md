@@ -10,7 +10,8 @@ The plugin listens to `session.reasoning.*` and `session.text.*`, waits for whol
 - **Sentence-accurate speech** — streams are cut at real sentence boundaries, never mid-sentence.
 - **Clean input** — fenced code blocks are dropped; headings, lists, links, tables, HTML, URLs and emphasis markers are stripped.
 - **Normal answer speed** — answers always play at the voice's natural speed (`length_scale` 1.0).
-- **Adaptive thought speed** — thoughts start slightly faster (0.92) and accelerate as the buffer grows, so playback catches up with a fast reasoning model.
+- **Adaptive thought speed** — thoughts start much faster (0.5) and accelerate as the buffer grows, so playback catches up with a fast reasoning model.
+- **On-screen controls** — mute, volume down and volume up directly above the composer, plus keyboard shortcuts.
 - **Pipelined playback** — the next sentence is synthesised while the current one is playing.
 - **English by default** — automatically prefers `en_US-lessac-medium`, then `en_US-amy-medium`, then other English voices.
 - **Automatic audio detection** — uses `pw-play`, `paplay`, `aplay` or `ffplay`, whichever is installed.
@@ -82,8 +83,8 @@ With explicit options:
         "player": "pw-play",
         "readAnswers": true,
         "answerLengthScale": 1,
-        "baseLengthScale": 0.92,
-        "fastLengthScale": 0.62
+        "baseLengthScale": 0.5,
+        "fastLengthScale": 0.35
       }
     }
   ]
@@ -107,24 +108,46 @@ a warning instead of crashing the plugin.
 | `modelConfig` | string | auto | `OPENCODE_THOUGHT_READER_MODEL_CONFIG` | Path to the `.onnx.json`; Piper finds it automatically when it sits next to the model. |
 | `player` | string | `auto` | `OPENCODE_THOUGHT_READER_PLAYER` | `auto`, `pw-play`, `paplay`, `aplay` or `ffplay`. |
 | `volume` | number | `1` | `OPENCODE_THOUGHT_READER_VOLUME` | Piper `--volume`, 0–4. |
-| `sentenceSilence` | number | `0.08` | `OPENCODE_THOUGHT_READER_SENTENCE_SILENCE` | Seconds of silence Piper inserts after each sentence, 0–5. |
+| `sentenceSilence` | number | `0` | `OPENCODE_THOUGHT_READER_SENTENCE_SILENCE` | Seconds of silence Piper inserts after each sentence, 0–5. |
 | `readAnswers` | boolean | `true` | `OPENCODE_THOUGHT_READER_READ_ANSWERS` | Read the model's final answers (`session.text.*`) in addition to reasoning. |
 | `answerLengthScale` | number | `1` | `OPENCODE_THOUGHT_READER_ANSWER_LENGTH_SCALE` | Fixed Piper `--length-scale` for answers, 0.3–2. `1.0` is natural speed. |
-| `baseLengthScale` | number | `0.92` | `OPENCODE_THOUGHT_READER_BASE_LENGTH_SCALE` | Piper `--length-scale` for thoughts at an empty buffer. Lower is faster; `1.0` is natural speed. |
-| `fastLengthScale` | number | `0.62` | `OPENCODE_THOUGHT_READER_FAST_LENGTH_SCALE` | Speed reached when the buffer is full. Must not be slower than `baseLengthScale`. |
-| `bufferLow` | number | `1` | `OPENCODE_THOUGHT_READER_BUFFER_LOW` | Queue depth at which speed-up starts. |
-| `bufferHigh` | number | `8` | `OPENCODE_THOUGHT_READER_BUFFER_HIGH` | Queue depth at which `fastLengthScale` is reached. |
+| `baseLengthScale` | number | `0.5` | `OPENCODE_THOUGHT_READER_BASE_LENGTH_SCALE` | Piper `--length-scale` for thoughts at an empty buffer. Lower is faster; `1.0` is natural speed. |
+| `fastLengthScale` | number | `0.35` | `OPENCODE_THOUGHT_READER_FAST_LENGTH_SCALE` | Speed reached when the buffer is full. Must not be slower than `baseLengthScale`. |
+| `bufferLow` | number | `0` | `OPENCODE_THOUGHT_READER_BUFFER_LOW` | Queue depth at which speed-up starts. |
+| `bufferHigh` | number | `6` | `OPENCODE_THOUGHT_READER_BUFFER_HIGH` | Queue depth at which `fastLengthScale` is reached. |
 | `maxSentenceChars` | number | `420` | `OPENCODE_THOUGHT_READER_MAX_SENTENCE_CHARS` | Force a cut for endless sentences, 40–5000. |
 | `minSentenceChars` | number | `2` | `OPENCODE_THOUGHT_READER_MIN_SENTENCE_CHARS` | Ignore fragments shorter than this, 1–100. |
-| `maxQueue` | number | `64` | `OPENCODE_THOUGHT_READER_MAX_QUEUE` | Drop the oldest sentences beyond this depth. `0` means unlimited. |
-| `synthesisTimeoutMs` | number | `30000` | `OPENCODE_THOUGHT_READER_SYNTHESIS_TIMEOUT_MS` | Kill a stuck Piper process after this long. |
-| `playbackTimeoutMs` | number | `120000` | `OPENCODE_THOUGHT_READER_PLAYBACK_TIMEOUT_MS` | Kill a stuck player after this long. |
+| `maxQueue` | number | `128` | `OPENCODE_THOUGHT_READER_MAX_QUEUE` | Drop the oldest sentences beyond this depth. `0` means unlimited. |
+| `synthesisTimeoutMs` | number | `60000` | `OPENCODE_THOUGHT_READER_SYNTHESIS_TIMEOUT_MS` | Kill a stuck Piper process after this long. |
+| `playbackTimeoutMs` | number | `180000` | `OPENCODE_THOUGHT_READER_PLAYBACK_TIMEOUT_MS` | Kill a stuck player after this long. |
 | `tempDir` | string | `$TMPDIR/opencode-thought-reader` | `OPENCODE_THOUGHT_READER_TEMP_DIR` | Where WAV files are written before playback. |
 | `logFile` | string | — | `OPENCODE_THOUGHT_READER_LOG_FILE` | Append diagnostics to this file. |
 | `debug` | boolean | `false` | `OPENCODE_THOUGHT_READER_DEBUG` | Print diagnostics to stderr and log to the default file when `logFile` is unset. |
 
 When `debug` is enabled and no `logFile` is set, the log is written to
 `~/.local/share/opencode-thought-reader/thought-reader.log`.
+
+### Controls
+
+While a session is open, Thought Reader renders a control row above the prompt:
+
+```text
+[mute]  [vol-]  [vol+]  100%
+```
+
+- Click a control, or use one of the keyboard shortcuts below.
+- `[mute]` / `[muted]` toggles speech. While muted new sentences are skipped and a sentence that was already synthesised is not played.
+- `[vol-]` / `[vol+]` change the Piper volume in steps of `0.1` (range `0`–`4`, shown as a percentage). The new volume takes effect within a sentence or two, because the next sentence may already be synthesised.
+- The state lives in `~/.cache/opencode-thought-reader/state.json`, so it survives restarts and is shared between the TUI and the server process.
+
+| Action | Shortcut |
+| --- | --- |
+| Toggle mute | `Ctrl+Alt+M` |
+| Volume up | `Ctrl+Alt+Up` |
+| Volume down | `Ctrl+Alt+Down` |
+
+The controls come from the plugin's TUI part (`./tui` export), which OpenCode
+loads automatically beside the server part.
 
 ### Speed profiles
 
@@ -133,13 +156,13 @@ waiting sentences linearly from `baseLengthScale` at `bufferLow` to
 `fastLengthScale` at `bufferHigh`:
 
 ```text
-depth <= 1                 → 0.920
-depth  2                   → 0.877
-depth  4                   → 0.791
-depth  8 and above         → 0.620
+depth <= 0                 → 0.500
+depth  1                   → 0.475
+depth  3                   → 0.425
+depth  6 and above         → 0.350
 ```
 
-This starts slightly faster than natural speech and accelerates only when the
+This starts much faster than natural speech and accelerates further only when the
 reader falls behind.
 
 **Answers** use a fixed `answerLengthScale` (default `1.0`), so the final
@@ -168,11 +191,13 @@ session.reasoning.delta / session.text.delta
         └──▶ AudioPlayer       (audio.ts)  → pw-play/paplay/aplay/ffplay
 ```
 
-- `src/index.ts` subscribes to `session.reasoning.*` and `session.text.*`, keeps one splitter per part (keyed by stream kind, session, message and ordinal), and flushes on end or idle.
+- `src/index.ts` subscribes to `session.reasoning.*` and `session.text.*`, keeps one splitter per part (keyed by session, message and ordinal so thoughts and answers share one ordered buffer), and flushes on end or idle.
 - `src/sentence.ts` handles partial deltas safely: incomplete code spans, links and block markers are held back until they are complete, so a bullet like `-` is never spoken and no word is lost.
 - `src/piper.ts` runs Piper once per sentence with `--length-scale`, `--volume` and `--sentence-silence`, writing a temporary WAV.
 - `src/audio.ts` resolves a player once at startup and plays WAVs serially.
 - `src/queue.ts` owns ordering, adaptive thought speed, fixed answer speed, overflow dropping, timeouts and cleanup.
+- `src/runtime-state.ts` shares `{ muted, volume }` between the TUI controls and the server process through a small JSON file.
+- `src/tui.tsx` renders the on-screen controls and registers the keyboard commands in the OpenCode TUI.
 
 ## Testing
 
@@ -194,7 +219,7 @@ profiles without starting OpenCode. It prints the resolved model, player and the
 
 1. Enable `debug` and check the log. A working startup looks like:
    ```text
-   INFO started (model=/…/en_US-lessac-medium.onnx, player=/usr/bin/pw-play, base=0.92, fast=0.62, answer=1)
+   INFO started (model=/…/en_US-lessac-low.onnx, player=/usr/bin/pw-play, base=0.5, fast=0.35, answer=1)
    ```
    If you see `no Piper model configured`, set `model` or install a voice. If you
    see `no audio player found`, install `pipewire`/`pulseaudio-utils`/`alsa-utils`.

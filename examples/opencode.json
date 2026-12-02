@@ -5,15 +5,16 @@
       "package": "/absolute/path/to/OpenCode_ThoughtReader",
       "options": {
         "debug": false,
-        "model": "/absolute/path/to/en_US-lessac-medium.onnx",
+        "model": "/absolute/path/to/en_US-lessac-low.onnx",
         "player": "auto",
         "readAnswers": true,
         "answerLengthScale": 1,
-        "baseLengthScale": 0.92,
-        "fastLengthScale": 0.62,
-        "bufferLow": 1,
-        "bufferHigh": 8,
-        "maxQueue": 64
+        "baseLengthScale": 0.5,
+        "fastLengthScale": 0.35,
+        "bufferLow": 0,
+        "bufferHigh": 6,
+        "maxQueue": 128,
+        "sentenceSilence": 0
       }
     }
   ]

@@ -27,8 +27,16 @@ export interface PiperOptions {
 export class PiperSynthesizer {
   private counter = 0
   private readonly children = new Set<ChildProcess>()
+  private volume: number
 
-  constructor(private readonly options: PiperOptions) {}
+  constructor(private readonly options: PiperOptions) {
+    this.volume = options.volume
+  }
+
+  /** Change the volume used for subsequent syntheses. */
+  setVolume(volume: number): void {
+    this.volume = Math.min(4, Math.max(0, volume))
+  }
 
   async synthesize(text: string, lengthScale: number): Promise<string> {
     await mkdir(this.options.tempDir, { recursive: true })
@@ -46,7 +54,7 @@ export class PiperSynthesizer {
       "--length-scale",
       clampLengthScale(lengthScale).toFixed(3),
       "--volume",
-      String(this.options.volume),
+      String(this.volume),
       "--sentence-silence",
       String(this.options.sentenceSilence),
     ]

@@ -16,6 +16,8 @@ export interface SpeechEngine {
   play(wavPath: string): Promise<void>
   /** Delete a temporary WAV file. */
   cleanup(wavPath: string): Promise<void> | void
+  /** Return true to skip synthesis and playback for the current sentence. */
+  isMuted?: () => boolean | Promise<boolean>
 }
 
 export interface QueueOptions {
@@ -137,6 +139,23 @@ export class SpeechQueue {
       let inFlight: Promise<string> | undefined
 
       while (next !== undefined && !this.disposed) {
+        if (this.engine.isMuted && (await this.engine.isMuted())) {
+          // Discard a sentence that was synthesised ahead of time. Otherwise
+          // its WAV would play later in the wrong position, or leak when the
+          // queue empties while muted.
+          if (inFlight) {
+            const pending = inFlight
+            inFlight = undefined
+            try {
+              await this.engine.cleanup(await pending)
+            } catch {
+              // A failed synthesis has no file to clean up.
+            }
+          }
+          next = this.takeJob()
+          continue
+        }
+
         const job = next
         const wavPromise = inFlight ?? this.engine.synthesize(job.text, job.lengthScale)
         inFlight = undefined

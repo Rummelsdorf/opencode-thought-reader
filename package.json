@@ -5,7 +5,8 @@
   "type": "module",
   "description": "OpenCode plugin that reads the model's reasoning and answers aloud through a local Piper TTS process.",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./tui": "./src/tui.tsx"
   },
   "files": [
     "src",
@@ -38,7 +39,10 @@
     "node": ">=20"
   },
   "peerDependencies": {
-    "@opencode/plugin": ">=2.2.5"
+    "@opencode/plugin": ">=2.2.5",
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
   },
   "devDependencies": {
     "@opencode/plugin": "2.2.5",

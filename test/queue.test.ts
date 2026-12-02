@@ -11,6 +11,7 @@ class RecordingEngine implements SpeechEngine {
   readonly synthesized: Recorded[] = []
   readonly played: string[] = []
   readonly cleaned: string[] = []
+  isMuted?: () => boolean
   private gate?: Promise<void>
   private blocked = false
 
@@ -162,6 +163,69 @@ describe("SpeechQueue", () => {
     gate.resolve()
     await queue.idle()
     assert.deepEqual(engine.played, ["wav:A."])
+  })
+
+  it("skips synthesis and playback while muted", async () => {
+    let muted = true
+    const engine = new RecordingEngine()
+    engine.isMuted = () => muted
+    const queue = new SpeechQueue(baseOptions, engine)
+
+    queue.enqueue("One.")
+    queue.enqueue("Two.")
+    await queue.idle()
+
+    assert.deepEqual(engine.synthesized, [])
+    assert.deepEqual(engine.played, [])
+
+    muted = false
+    queue.enqueue("Three.")
+    await queue.idle()
+
+    assert.deepEqual(engine.played, ["wav:Three."])
+  })
+
+  it("drops an in-flight synthesis when muted during playback", async () => {
+    let muted = false
+    const playGate = deferred()
+    let firstPlay = true
+    const played: string[] = []
+    const cleaned: string[] = []
+    const engine: SpeechEngine = {
+      async synthesize(text) {
+        return `wav:${text}`
+      },
+      async play(wav) {
+        played.push(wav)
+        if (firstPlay) {
+          firstPlay = false
+          await playGate.promise
+        }
+      },
+      cleanup(wav) {
+        cleaned.push(wav)
+      },
+      isMuted: () => muted,
+    }
+    const queue = new SpeechQueue(baseOptions, engine)
+
+    queue.enqueue("A.")
+    queue.enqueue("B.")
+    // Let A start playing while B is synthesised ahead of time.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    muted = true
+    playGate.resolve()
+    await queue.idle()
+
+    assert.deepEqual(played, ["wav:A."], "the pre-synthesised B is not played while muted")
+    assert.ok(cleaned.includes("wav:B."), "the discarded WAV file is cleaned up")
+    assert.equal(queue.depth, 0)
+
+    muted = false
+    queue.enqueue("C.")
+    await queue.idle()
+    assert.deepEqual(played, ["wav:A.", "wav:C."], "speech resumes with the correct sentence")
   })
 
   it("reports errors without stopping the queue", async () => {

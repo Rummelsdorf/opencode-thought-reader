@@ -3,6 +3,7 @@ import { AudioPlayer, resolvePlayer } from "./audio"
 import { loadConfig } from "./config"
 import { Logger, defaultLogFile } from "./logger"
 import { PiperSynthesizer } from "./piper"
+import { readRuntimeState } from "./runtime-state"
 import { SpeechQueue } from "./queue"
 import { ThoughtStream } from "./sentence"
 
@@ -75,9 +76,18 @@ export default Plugin.define({
         onError: (error, text) => log.error(`speech failed for "${truncate(text)}"`, error),
       },
       {
-        synthesize: (text, lengthScale) => synthesizer.synthesize(text, lengthScale),
-        play: (wav) => audio.play(wav),
+        synthesize: async (text, lengthScale) => {
+          const state = await readRuntimeState()
+          synthesizer.setVolume(state.volume)
+          return synthesizer.synthesize(text, lengthScale)
+        },
+        play: async (wav) => {
+          // A sentence may have been synthesised before the user hit mute.
+          if ((await readRuntimeState()).muted) return
+          return audio.play(wav)
+        },
         cleanup: (wav) => synthesizer.remove(wav),
+        isMuted: async () => (await readRuntimeState()).muted,
       },
     )
 
@@ -86,6 +96,7 @@ export default Plugin.define({
       minSentenceChars: config.minSentenceChars,
     }
     const streams = new Map<string, StreamEntry>()
+    const ended = new Set<string>()
     const controller = new AbortController()
 
     const enqueue = (kind: StreamKind, sentences: string[]): void => {
@@ -104,6 +115,7 @@ export default Plugin.define({
         enqueue(entry.kind, entry.stream.flush())
         streams.delete(key)
       }
+      ended.clear()
     }
 
     log.info(
@@ -145,6 +157,7 @@ export default Plugin.define({
             ) {
               const existing = streams.get(key)
               if (existing) enqueue(existing.kind, existing.stream.flush())
+              ended.delete(key)
               streams.set(key, {
                 stream: new ThoughtStream(sentenceOptions),
                 kind,
@@ -156,6 +169,7 @@ export default Plugin.define({
             if (event.type === "session.reasoning.delta" || event.type === "session.text.delta") {
               let entry = streams.get(key)
               if (!entry) {
+                ended.delete(key)
                 entry = { stream: new ThoughtStream(sentenceOptions), kind, lastUsed: now }
                 streams.set(key, entry)
               }
@@ -169,12 +183,13 @@ export default Plugin.define({
             if (entry) {
               enqueue(entry.kind, entry.stream.flush())
               streams.delete(key)
-            } else if (event.data.text) {
+            } else if (event.data.text && !ended.has(key)) {
               // Joined after the part started: speak the complete text once.
               const late = new ThoughtStream(sentenceOptions)
               enqueue(kind, late.push(event.data.text))
               enqueue(kind, late.flush())
             }
+            ended.add(key)
           } catch (error) {
             log.error("failed to handle event", error)
           }

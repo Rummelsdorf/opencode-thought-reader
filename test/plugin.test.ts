@@ -19,7 +19,7 @@ interface FakeEvent {
   data: Record<string, unknown>
 }
 
-test("speaks cleaned reasoning and answer sentences at their own speeds", async () => {
+test("speaks cleaned reasoning and answer sentences in one stream with their own speeds", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "thought-reader-test-"))
   const piperLog = path.join(dir, "piper.log")
   const playerLog = path.join(dir, "player.log")
@@ -74,8 +74,8 @@ printf '%s\\n' "$1" >> "${playerLog}"
             "Playback stays local. Final check!",
         },
       },
-      // The answer arrives while the reasoning stream is still open. The two
-      // streams must stay separate even though they share session and ordinal.
+      // The answer arrives while the reasoning stream is still open. Thoughts
+      // and answers share one buffer so the playback order is preserved.
       { type: "session.text.started", data: { ...base } },
       { type: "session.text.delta", data: { ...base, delta: answerText } },
       {
