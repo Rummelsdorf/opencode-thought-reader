@@ -196,10 +196,10 @@ export default Plugin.define({
 })
 
 function streamKey(
-  kind: StreamKind,
+  _kind: StreamKind,
   data: { sessionID: string; assistantMessageID: string; ordinal: number },
 ): string {
-  return `${kind}\u0000${data.sessionID}\u0000${data.assistantMessageID}\u0000${data.ordinal}`
+  return `${data.sessionID}\u0000${data.assistantMessageID}\u0000${data.ordinal}`
 }
 
 function truncate(text: string, max = 80): string {
