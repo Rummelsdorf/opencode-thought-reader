@@ -17,6 +17,7 @@ const MESSAGE = "msg_test"
 interface FakeEvent {
   type: string
   data: Record<string, unknown>
+  location?: { directory: string }
 }
 
 test("speaks cleaned reasoning and answer sentences in one stream with their own speeds", async () => {
@@ -27,6 +28,7 @@ test("speaks cleaned reasoning and answer sentences in one stream with their own
   const tempDir = path.join(dir, "wav")
   const logFile = path.join(dir, "thought-reader.log")
   const oldPath = process.env.PATH
+  const oldHome = process.env.HOME
 
   try {
     await writeFile(model, "")
@@ -59,6 +61,9 @@ printf '%s\\n' "$1" >> "${playerLog}"
 
     // Prepend the fake player so auto-detection picks it over the real one.
     process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ""}`
+    // Isolate the shared runtime state so a muted developer machine does not
+    // silence this test.
+    process.env.HOME = dir
 
     const base = { sessionID: SESSION, assistantMessageID: MESSAGE, ordinal: 0 }
     const answerText = "The answer is **seventeen**. It is prime."
@@ -167,9 +172,121 @@ printf '%s\\n' "$1" >> "${playerLog}"
     }
   } finally {
     process.env.PATH = oldPath
+    process.env.HOME = oldHome
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+const DUPLICATE_SENTENCES = ["First sentence here.", "Second sentence follows!", "Third one now?"]
+
+test("sounds each sentence only once when setup runs twice for the same events", async () => {
+  const { played, texts } = await exerciseDuplicateSetup({ located: false, seed: "broadcast" })
+  assert.deepEqual(texts, DUPLICATE_SENTENCES, "each sentence is synthesised exactly once")
+  assert.equal(played, 3, "each sentence is played exactly once")
+})
+
+test("ignores events located elsewhere when setup runs twice", async () => {
+  const { played, texts } = await exerciseDuplicateSetup({ located: true, seed: "located" })
+  assert.deepEqual(texts, DUPLICATE_SENTENCES, "only the owning location synthesises")
+  assert.equal(played, 3, "each sentence is played exactly once")
+})
+
+/**
+ * Runs setup() twice in one process — as OpenCode does once per location —
+ * and delivers the same event stream to both subscriptions. Returns how many
+ * times playback started and which texts were synthesised.
+ */
+async function exerciseDuplicateSetup(options: {
+  located: boolean
+  seed: string
+}): Promise<{ played: number; texts: string[] }> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "thought-reader-dupe-test-"))
+  const piperLog = path.join(dir, "piper.log")
+  const playerLog = path.join(dir, "player.log")
+  const model = path.join(dir, "voice.onnx")
+  const oldPath = process.env.PATH
+  const oldHome = process.env.HOME
+  const cleanups: Array<() => Promise<void> | void> = []
+
+  try {
+    await writeFile(model, "")
+    await writeFile(
+      path.join(dir, "piper"),
+      `#!/bin/sh
+out=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -f) out="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+text=$(cat)
+printf '%s\\n' "$text" >> "${piperLog}"
+printf 'RIFF' > "$out"
+`,
+    )
+    await writeFile(
+      path.join(dir, "pw-play"),
+      `#!/bin/sh
+printf '%s\\n' "$1" >> "${playerLog}"
+sleep 0.2
+`,
+    )
+    await chmod(path.join(dir, "piper"), 0o755)
+    await chmod(path.join(dir, "pw-play"), 0o755)
+    process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ""}`
+    process.env.HOME = dir
+
+    const base = {
+      sessionID: `ses_${options.seed}`,
+      assistantMessageID: `msg_${options.seed}`,
+      ordinal: 0,
+    }
+    const delta = DUPLICATE_SENTENCES.join(" ")
+    const located = (event: FakeEvent): FakeEvent =>
+      options.located ? { ...event, location: { directory: "/work/b" } } : event
+    const events: FakeEvent[] = [
+      located({ type: "session.reasoning.started", data: { ...base, native: {} } }),
+      located({ type: "session.reasoning.delta", data: { ...base, delta } }),
+      located({ type: "session.reasoning.ended", data: { ...base, text: delta } }),
+    ]
+    const makeContext = (directory?: string) => ({
+      options: {
+        piperBin: path.join(dir, "piper"),
+        model,
+        player: "auto",
+        tempDir: path.join(dir, "wav"),
+        logFile: path.join(dir, "thought-reader.log"),
+      },
+      ...(directory ? { location: { directory } } : {}),
+      event: {
+        async *subscribe() {
+          for (const event of events) yield event
+        },
+      },
+    })
+
+    const contexts = options.located
+      ? [makeContext("/work/a"), makeContext("/work/b")]
+      : [makeContext(), makeContext()]
+    for (const ctx of contexts) {
+      const cleanup = await plugin.setup(ctx as unknown as Parameters<typeof plugin.setup>[0])
+      if (typeof cleanup === "function") cleanups.push(cleanup)
+    }
+
+    await waitFor(async () => (await lines(playerLog)) >= 3)
+    // Give a duplicate second instance time to also start playing.
+    await new Promise((resolve) => setTimeout(resolve, 800))
+
+    const texts = (await readFile(piperLog, "utf8")).split("\n").filter(Boolean)
+    return { played: await lines(playerLog), texts }
+  } finally {
+    for (const cleanup of cleanups) await cleanup()
+    process.env.PATH = oldPath
+    process.env.HOME = oldHome
+    await rm(dir, { recursive: true, force: true })
+  }
+}
 
 async function lines(file: string): Promise<number> {
   try {

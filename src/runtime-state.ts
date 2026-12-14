@@ -7,8 +7,14 @@ export interface RuntimeState {
   volume: number
 }
 
-const STATE_DIR = path.join(os.homedir(), ".cache", "opencode-thought-reader")
-const STATE_FILE = path.join(STATE_DIR, "state.json")
+// Resolved per call so tests can point HOME at a temporary directory.
+function stateDir(): string {
+  return path.join(os.homedir(), ".cache", "opencode-thought-reader")
+}
+
+function stateFile(): string {
+  return path.join(stateDir(), "state.json")
+}
 
 const DEFAULT_STATE: RuntimeState = {
   muted: false,
@@ -17,7 +23,7 @@ const DEFAULT_STATE: RuntimeState = {
 
 export async function readRuntimeState(): Promise<RuntimeState> {
   try {
-    const raw = await readFile(STATE_FILE, "utf8")
+    const raw = await readFile(stateFile(), "utf8")
     const parsed = JSON.parse(raw) as Partial<RuntimeState>
     return {
       muted: typeof parsed.muted === "boolean" ? parsed.muted : DEFAULT_STATE.muted,
@@ -32,11 +38,11 @@ export async function readRuntimeState(): Promise<RuntimeState> {
 }
 
 export async function writeRuntimeState(state: RuntimeState): Promise<void> {
-  await mkdir(STATE_DIR, { recursive: true })
+  await mkdir(stateDir(), { recursive: true })
   // Write and rename so the server never reads a half-written file.
-  const temporary = `${STATE_FILE}.${process.pid}.tmp`
+  const temporary = `${stateFile()}.${process.pid}.tmp`
   await writeFile(temporary, JSON.stringify(state), "utf8")
-  await rename(temporary, STATE_FILE)
+  await rename(temporary, stateFile())
 }
 
 export function clampVolume(volume: number): number {

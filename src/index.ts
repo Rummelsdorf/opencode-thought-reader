@@ -14,7 +14,33 @@ type StreamKind = "thought" | "answer"
 interface StreamEntry {
   stream: ThoughtStream
   kind: StreamKind
+  key: string
   lastUsed: number
+}
+
+/**
+ * Sentences already claimed for speech in this process, shared by every
+ * `setup()` instance. OpenCode runs setup once per location, so several
+ * instances can be subscribed to the same event stream at the same time;
+ * without this registry each instance would synthesise and play the same
+ * sentence and the copies would talk over each other on the speaker.
+ *
+ * The key is the stream identity plus kind, sentence text and the occurrence
+ * of that text within the stream, so a sentence the model legitimately
+ * repeats is still spoken every time it occurs.
+ */
+const claimedSentences = new Set<string>()
+const CLAIMED_LIMIT = 16384
+
+function claimSentence(id: string): boolean {
+  if (claimedSentences.has(id)) return false
+  claimedSentences.add(id)
+  while (claimedSentences.size > CLAIMED_LIMIT) {
+    const oldest = claimedSentences.values().next().value
+    if (oldest === undefined) break
+    claimedSentences.delete(oldest)
+  }
+  return true
 }
 
 /**
@@ -99,8 +125,27 @@ export default Plugin.define({
     const ended = new Set<string>()
     const controller = new AbortController()
 
-    const enqueue = (kind: StreamKind, sentences: string[]): void => {
+    // Occurrences of each sentence seen by this instance. Two instances that
+    // receive the same stream count identically, so their claim keys match
+    // and only the first one to enqueue a sentence is heard.
+    const seenSentences = new Map<string, number>()
+    const claim = (key: string, kind: StreamKind, sentence: string): boolean => {
+      const base = `${key}\u0000${kind}\u0000${sentence}`
+      const occurrence = seenSentences.get(base) ?? 0
+      seenSentences.set(base, occurrence + 1)
+      if (seenSentences.size > CLAIMED_LIMIT) {
+        const oldest = seenSentences.keys().next().value
+        if (oldest !== undefined) seenSentences.delete(oldest)
+      }
+      return claimSentence(`${base}\u0000${occurrence}`)
+    }
+
+    const enqueue = (kind: StreamKind, sentences: string[], key: string): void => {
       for (const sentence of sentences) {
+        if (!claim(key, kind, sentence)) {
+          log.debug(`skip duplicate ${kind}: "${truncate(sentence)}"`)
+          continue
+        }
         log.debug(`enqueue ${kind}: "${truncate(sentence)}"`)
         if (kind === "answer") {
           queue.enqueue(sentence, { lengthScale: config.answerLengthScale })
@@ -112,10 +157,15 @@ export default Plugin.define({
 
     const flushAll = (): void => {
       for (const [key, entry] of streams) {
-        enqueue(entry.kind, entry.stream.flush())
+        enqueue(entry.kind, entry.stream.flush(), entry.key)
         streams.delete(key)
       }
       ended.clear()
+    }
+
+    const ownLocation = {
+      directory: ctx.location?.directory,
+      workspaceID: ctx.location?.workspaceID,
     }
 
     log.info(
@@ -139,6 +189,11 @@ export default Plugin.define({
           signal: controller.signal,
         })) {
           try {
+            // Setup runs once per location and every instance may receive
+            // every event. Only speak for this instance's own location;
+            // events without a location cannot be attributed and are kept.
+            if (!eventBelongsToLocation(event, ownLocation)) continue
+
             if (event.type === "session.idle") {
               flushAll()
               continue
@@ -156,11 +211,12 @@ export default Plugin.define({
               event.type === "session.text.started"
             ) {
               const existing = streams.get(key)
-              if (existing) enqueue(existing.kind, existing.stream.flush())
+              if (existing) enqueue(existing.kind, existing.stream.flush(), existing.key)
               ended.delete(key)
               streams.set(key, {
                 stream: new ThoughtStream(sentenceOptions),
                 kind,
+                key,
                 lastUsed: now,
               })
               continue
@@ -170,24 +226,24 @@ export default Plugin.define({
               let entry = streams.get(key)
               if (!entry) {
                 ended.delete(key)
-                entry = { stream: new ThoughtStream(sentenceOptions), kind, lastUsed: now }
+                entry = { stream: new ThoughtStream(sentenceOptions), kind, key, lastUsed: now }
                 streams.set(key, entry)
               }
               entry.lastUsed = now
-              enqueue(kind, entry.stream.push(event.data.delta))
+              enqueue(kind, entry.stream.push(event.data.delta), key)
               continue
             }
 
             // session.reasoning.ended / session.text.ended
             const entry = streams.get(key)
             if (entry) {
-              enqueue(entry.kind, entry.stream.flush())
+              enqueue(entry.kind, entry.stream.flush(), entry.key)
               streams.delete(key)
             } else if (event.data.text && !ended.has(key)) {
               // Joined after the part started: speak the complete text once.
               const late = new ThoughtStream(sentenceOptions)
-              enqueue(kind, late.push(event.data.text))
-              enqueue(kind, late.flush())
+              enqueue(kind, late.push(event.data.text), key)
+              enqueue(kind, late.flush(), key)
             }
             ended.add(key)
           } catch (error) {
@@ -209,6 +265,39 @@ export default Plugin.define({
     }
   },
 })
+
+/**
+ * True when an event belongs to this setup instance's location. Events that
+ * carry no location, or instances whose location is unknown, always pass so
+ * speech is never lost just because a host omits the field.
+ */
+function eventBelongsToLocation(
+  event: unknown,
+  own: { directory?: string; workspaceID?: string },
+): boolean {
+  const location = (event as { location?: { directory?: unknown; workspaceID?: unknown } } | null)
+    ?.location
+  if (!location || typeof location !== "object") return true
+  if (
+    typeof location.directory === "string" &&
+    own.directory &&
+    normalizeDirectory(location.directory) !== normalizeDirectory(own.directory)
+  ) {
+    return false
+  }
+  if (
+    typeof location.workspaceID === "string" &&
+    own.workspaceID &&
+    location.workspaceID !== own.workspaceID
+  ) {
+    return false
+  }
+  return true
+}
+
+function normalizeDirectory(directory: string): string {
+  return directory.replace(/\/+$/, "") || "/"
+}
 
 function streamKey(
   _kind: StreamKind,

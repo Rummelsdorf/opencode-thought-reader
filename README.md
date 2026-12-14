@@ -13,6 +13,7 @@ The plugin listens to `session.reasoning.*` and `session.text.*`, waits for whol
 - **Adaptive thought speed** — thoughts start much faster (0.5) and accelerate as the buffer grows, so playback catches up with a fast reasoning model.
 - **On-screen controls** — mute, volume down and volume up directly above the composer, plus keyboard shortcuts.
 - **Pipelined playback** — the next sentence is synthesised while the current one is playing.
+- **Each sentence sounded once** — OpenCode sets the plugin up once per location, so several instances can receive the same event stream. Events belonging to another location are ignored, and a sentence already claimed by one instance in the same process is never synthesised or played again by another — no overlapping duplicate speech.
 - **English by default** — automatically prefers `en_US-lessac-medium`, then `en_US-amy-medium`, then other English voices.
 - **Automatic audio detection** — uses `pw-play`, `paplay`, `aplay` or `ffplay`, whichever is installed.
 - **Never blocks OpenCode** — all work runs asynchronously; failures are logged and skipped.
